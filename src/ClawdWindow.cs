@@ -120,9 +120,11 @@ namespace ClawdShelf
 
             store.Added += it => OnShotAdded();
             // run after the rack has worked out which side the cards fly in from
-            store.Removed += (list, eaten) => { if (eaten) Dispatcher.BeginInvoke(new Action(() => Eat(list.Count))); };
+            store.Removed += (list, eaten) => { Wake(); if (eaten) Dispatcher.BeginInvoke(new Action(() => Eat(list.Count))); };
 
             ApplyScale();
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (s, e) => Dispatcher.BeginInvoke(new Action(ScreenChangedSoon));
+            SystemParameters.StaticPropertyChanged += (s, e) => { if (e.PropertyName == "WorkArea") ScreenChangedSoon(); };
             SourceInitialized += OnSourceInitialized;
             Loaded += delegate { PlaceInitially(); frameTimer.Start(); watchTimer.Start(); Tick(); };
         }
@@ -167,14 +169,49 @@ namespace ClawdShelf
         public bool IsHome { get { var h = Home(); return Math.Abs(ax - h.X) < 1 && Math.Abs(ay - h.Y) < 1; } }
 
         /// <summary>Default home: standing at the top centre of the main screen, on the long pole.</summary>
-        Point Home()
+        Point Home() { return HomeIn(Native.PrimaryWorkArea()); }
+
+        Point HomeIn(Rect wa) { return new Point(Math.Round(wa.Left + wa.Width / 2), wa.Top + Math.Round(24 * S)); }
+
+        // ------------------------------------------------------------------ screen changes
+
+        Rect lastWorkArea;          // primary work area at the last placement, to tell whether Clawd was home
+        bool screenChangePending;
+
+        /// <summary>Resolution, monitor or taskbar changed: may fire several times in a row, so handle it once.</summary>
+        void ScreenChangedSoon()
         {
-            var wa = SystemParameters.WorkArea;
-            return new Point(Math.Round(wa.Left + wa.Width / 2), wa.Top + Math.Round(24 * S));
+            if (screenChangePending) return;
+            screenChangePending = true;
+            Dispatcher.BeginInvoke(new Action(OnScreenChanged), DispatcherPriority.Background);
+        }
+
+        void OnScreenChanged()
+        {
+            screenChangePending = false;
+            if (!IsLoaded || pressed || exiting) return;   // a drop re-clamps anyway
+            var wa = Native.PrimaryWorkArea();
+            if (wa == lastWorkArea && !OffScreen()) return;
+            var oldHome = HomeIn(lastWorkArea);
+            bool wasHome = Math.Abs(ax - oldHome.X) < 1 && Math.Abs(ay - oldHome.Y) < 1;
+            lastWorkArea = wa;
+            if (wasHome) { var h = HomeIn(wa); MoveTo(h.X, h.Y); }
+            ClampToScreen();
+            if (Rack != null) Rack.MovePerch(ax, ay, false);
+            Native.BringToTop(Hwnd);
+        }
+
+        /// <summary>The monitor Clawd stood on is gone (unplugged, or the layout changed).</summary>
+        bool OffScreen()
+        {
+            var wa = Native.WorkAreaAt((int)(ax * dpi), (int)((ay - 5 * S) * dpi));
+            double x = ax * dpi, y = (ay - 5 * S) * dpi;
+            return x < wa.Left || x > wa.Right || y < wa.Top || y > wa.Bottom;
         }
 
         void PlaceInitially()
         {
+            lastWorkArea = Native.PrimaryWorkArea();
             var h = Home();
             double x = double.IsNaN(settings.AnchorX) ? h.X : settings.AnchorX;
             double y = double.IsNaN(settings.AnchorY) ? h.Y : settings.AnchorY;
@@ -570,9 +607,27 @@ namespace ClawdShelf
             return Math.Max(2, (int)Math.Round(store.Fullness * 18));
         }
 
+        /// <summary>Something outside Clawd changed how it looks (rack opened or closed, shots dropped): redraw now.</summary>
+        public void Wake()
+        {
+            if (frameTimer.Interval.TotalMilliseconds > 33) frameTimer.Interval = TimeSpan.FromMilliseconds(33);
+        }
+
+        /// <summary>
+        /// Seconds until the idle picture next changes by itself (a blink starts or ends, a happy face or blush wears
+        /// off, Clawd dozes off). Everything else that changes the picture goes through Enqueue or Wake.
+        /// </summary>
+        double UntilNextIdleChange(double t)
+        {
+            double next = nextBlink;
+            foreach (double at in new[] { blinkUntil, happyUntil, blushUntil, petUntil, lastActivity + settings.SleepAfterSec })
+                if (at > t && at < next) next = at;
+            return next - t;
+        }
+
         void Tick()
         {
-            double t = Now, dt = Math.Min(0.1, t - lastTick);
+            double t = Now, elapsed = t - lastTick, dt = Math.Min(0.1, elapsed);
             lastTick = t;
 
             if (cur != null && !cur.MidFired && cur.OnMid != null && t - cur.Start >= cur.Dur * 0.45)
@@ -599,7 +654,7 @@ namespace ClawdShelf
             }
 
             // petted long enough: shy little twirl
-            if (t < petUntil) petTotal += dt; else petTotal = Math.Max(0, petTotal - dt * 0.5);
+            if (t < petUntil) petTotal += dt; else petTotal = Math.Max(0, petTotal - elapsed * 0.5);
             if (petTotal > 2.6 && cur == null && !sleeping)
             {
                 petTotal = 0;
@@ -611,9 +666,13 @@ namespace ClawdShelf
             UpdateParticles(t, dt, p);
             Render(p, t);
 
-            // 30 fps only while something is actually moving; sleepy zzz drift happily at ~8 fps
+            // 30 fps only while something is actually moving; sleepy zzz drift happily at ~8 fps;
+            // a heavy, swaying pile at ~12 fps; otherwise Clawd stands still, so wake only for the next blink
             bool busy = cur != null || queue.Count > 0 || (parts.Count > 0 && !sleeping);
-            var want = TimeSpan.FromMilliseconds(busy ? 33 : (sleeping ? 125 : 80));
+            bool swaying = store.Fullness >= 0.8 && (Rack == null || !Rack.IsOpen);
+            double ms = busy ? 33 : sleeping ? 125 : swaying ? 80
+                : Math.Max(33, Math.Min(3000, Math.Ceiling(UntilNextIdleChange(t) * 1000)));
+            var want = TimeSpan.FromMilliseconds(ms);
             if (frameTimer.Interval != want) frameTimer.Interval = want;
         }
 

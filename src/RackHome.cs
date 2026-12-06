@@ -46,7 +46,7 @@ namespace ClawdShelf
 
         void ComputeHome(out double l, out double t, out double w, out double h)
         {
-            var wa = SystemParameters.WorkArea;
+            var wa = Native.PrimaryWorkArea();
             var home = Clawd.HomePoint;
             l = wa.Left; t = wa.Top; w = wa.Width;
             hCx = home.X - l;
@@ -247,6 +247,10 @@ namespace ClawdShelf
             Native.POINT p;
             if (!Native.GetCursorPos(out p)) return;
             var pt = new Point(p.X / dpi - Left, p.Y / dpi - Top);
+            // far from the rack the pointer needs a good while to reach it, so look less often there
+            double away = Math.Max(Math.Max(-pt.X, pt.X - Width), Math.Max(-pt.Y, pt.Y - Height));
+            var every = TimeSpan.FromMilliseconds(away > 200 ? 100 : 40);
+            if (passTimer.Interval != every) passTimer.Interval = every;
             HangCard over = null;
             bool hit = false;
             if (pt.X >= 0 && pt.Y >= 0 && pt.X < Width && pt.Y < Height)
