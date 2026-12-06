@@ -7,8 +7,8 @@ using System.Windows;
 [assembly: System.Reflection.AssemblyTitle("ClawdShelf")]
 [assembly: System.Reflection.AssemblyProduct("ClawdShelf")]
 [assembly: System.Reflection.AssemblyDescription("Clawd keeps your recent screenshots on a little shelf.")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
 
 namespace ClawdShelf
 {
