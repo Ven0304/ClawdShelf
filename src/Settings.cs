@@ -87,22 +87,24 @@ namespace ClawdShelf
             try
             {
                 if (!File.Exists(SettingsFile)) return s;
+                var ci = CultureInfo.InvariantCulture;
                 foreach (var raw in File.ReadAllLines(SettingsFile))
                 {
                     int eq = raw.IndexOf('=');
                     if (eq <= 0) continue;
                     string k = raw.Substring(0, eq).Trim().ToLowerInvariant();
                     string v = raw.Substring(eq + 1).Trim();
-                    var ci = CultureInfo.InvariantCulture;
+                    // a value that does not parse keeps its default (TryParse would otherwise zero the field)
+                    int iv; double dv; Hat hv;
                     switch (k)
                     {
-                        case "capacity": int.TryParse(v, out s.Capacity); break;
-                        case "anchorx": double.TryParse(v, NumberStyles.Float, ci, out s.AnchorX); break;
-                        case "anchory": double.TryParse(v, NumberStyles.Float, ci, out s.AnchorY); break;
-                        case "scale": double.TryParse(v, NumberStyles.Float, ci, out s.Scale); break;
-                        case "hat": Enum.TryParse(v, true, out s.Hat); break;
+                        case "capacity": if (int.TryParse(v, NumberStyles.Integer, ci, out iv)) s.Capacity = iv; break;
+                        case "anchorx": if (double.TryParse(v, NumberStyles.Float, ci, out dv) && !double.IsInfinity(dv)) s.AnchorX = dv; break;
+                        case "anchory": if (double.TryParse(v, NumberStyles.Float, ci, out dv) && !double.IsInfinity(dv)) s.AnchorY = dv; break;
+                        case "scale": if (double.TryParse(v, NumberStyles.Float, ci, out dv) && !double.IsNaN(dv)) s.Scale = dv; break;
+                        case "hat": if (Enum.TryParse(v, true, out hv) && Enum.IsDefined(typeof(Hat), hv) && hv != Hat.Night) s.Hat = hv; break;
                         case "language": s.Language = v.ToLowerInvariant(); break;
-                        case "sleepaftersec": int.TryParse(v, out s.SleepAfterSec); break;
+                        case "sleepaftersec": if (int.TryParse(v, NumberStyles.Integer, ci, out iv)) s.SleepAfterSec = iv; break;
                         case "hidefromcapture": s.HideFromCapture = v == "1" || v.ToLower() == "true"; break;
                         case "autohidefullscreen": s.AutoHideFullscreen = v == "1" || v.ToLower() == "true"; break;
                         case "catchclipboard": s.CatchClipboard = v == "1" || v.ToLower() == "true"; break;
@@ -122,7 +124,7 @@ namespace ClawdShelf
             {
                 Directory.CreateDirectory(DataDir);
                 var ci = CultureInfo.InvariantCulture;
-                File.WriteAllLines(SettingsFile, new[]
+                WriteLinesSafely(SettingsFile, new[]
                 {
                     "capacity=" + Capacity,
                     "anchorX=" + AnchorX.ToString("0.#", ci),
@@ -177,9 +179,27 @@ namespace ClawdShelf
                     if (it.Path == null) continue;
                     lines.Add(it.Time.Ticks + "|" + (it.Source == ShotSource.Clipboard ? "c" : "s") + "|" + (it.OwnCopy ? "1" : "0") + "|" + it.Path);
                 }
-                File.WriteAllLines(ShelfFile, lines);
+                WriteLinesSafely(ShelfFile, lines);
             }
             catch { }
+        }
+
+        /// <summary>Write to a temp file and swap it in, so a crash or power cut mid-write never leaves a truncated file.</summary>
+        static void WriteLinesSafely(string path, IEnumerable<string> lines)
+        {
+            string tmp = path + ".tmp";
+            File.WriteAllLines(tmp, lines);
+            try
+            {
+                if (File.Exists(path)) File.Replace(tmp, path, null, true);
+                else File.Move(tmp, path);
+            }
+            catch
+            {
+                // some file systems cannot replace atomically: fall back to a plain overwrite
+                File.Copy(tmp, path, true);
+                try { File.Delete(tmp); } catch { }
+            }
         }
 
         // ---- start with Windows (HKCU Run key) ----

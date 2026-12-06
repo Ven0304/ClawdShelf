@@ -108,6 +108,16 @@ namespace ClawdShelf
             return sb.ToString();
         }
 
+        /// <summary>
+        /// Work area of the primary monitor in DIPs, read fresh from Windows (WPF's SystemParameters.WorkArea is a
+        /// cache that can lag behind a resolution change). (0,0) is always the primary monitor's top-left corner.
+        /// </summary>
+        public static System.Windows.Rect PrimaryWorkArea()
+        {
+            var wa = WorkAreaAt(0, 0);
+            return new System.Windows.Rect(wa.Left / Dpi, wa.Top / Dpi, (wa.Right - wa.Left) / Dpi, (wa.Bottom - wa.Top) / Dpi);
+        }
+
         /// <summary>Work area (physical pixels) of the monitor nearest to a point.</summary>
         public static RECT WorkAreaAt(int x, int y)
         {

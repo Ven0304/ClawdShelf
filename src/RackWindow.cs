@@ -628,6 +628,7 @@ namespace ClawdShelf
             if (open || double.IsNaN(anchorX)) return;
             catcher.PruneMissing();
             open = true;
+            if (Clawd != null) Clawd.Wake();    // the pile leaves Clawd's back
             StartPassTimer();
             var now = Theme.Current();
             if (now.Dark != th.Dark)
@@ -691,6 +692,7 @@ namespace ClawdShelf
         {
             if (!open) return;
             open = false;
+            if (Clawd != null) Clawd.Wake();    // the pile goes back on Clawd's back
             selected.Clear(); multiMode = false;
             if (instant) { ApplyClosedGeometry(); return; }
 
@@ -921,8 +923,9 @@ namespace ClawdShelf
             {
                 using (var ms = new MemoryStream(bytes))
                 using (var src = System.Drawing.Image.FromStream(ms))
+                // SetDataObject(copy: true) flushes every format onto the clipboard, so the bitmap can go right after
+                using (var bmp = new System.Drawing.Bitmap(src))
                 {
-                    var bmp = new System.Drawing.Bitmap(src);
                     byte[] png = bytes;
                     bool isPng = bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50;
                     if (!isPng) using (var o = new MemoryStream()) { bmp.Save(o, System.Drawing.Imaging.ImageFormat.Png); png = o.ToArray(); }

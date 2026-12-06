@@ -60,7 +60,7 @@ namespace ClawdShelf
                 fsw.IncludeSubdirectories = false;
                 fsw.NotifyFilter = NotifyFilters.FileName;
                 fsw.Created += (s, e) => ui.BeginInvoke(new Action(() => OnFile(e.FullPath)));
-                fsw.Renamed += (s, e) => OnRenamed(e.OldFullPath, e.FullPath);
+                fsw.Renamed += (s, e) => OnRenamed(e.OldFullPath, e.FullPath, true);
                 fsw.Deleted += (s, e) => OnGone(e.FullPath);
                 fsw.EnableRaisingEvents = true;
             }
@@ -69,7 +69,8 @@ namespace ClawdShelf
             {
                 Directory.CreateDirectory(Settings.OwnDir);
                 ownWatch = new FileSystemWatcher(Settings.OwnDir) { IncludeSubdirectories = false, NotifyFilter = NotifyFilters.FileName };
-                ownWatch.Renamed += (s, e) => OnRenamed(e.OldFullPath, e.FullPath);
+                // only follows shots already on the rack: other files in our own folder are not new screenshots
+                ownWatch.Renamed += (s, e) => OnRenamed(e.OldFullPath, e.FullPath, false);
                 ownWatch.Deleted += (s, e) => OnGone(e.FullPath);
                 ownWatch.EnableRaisingEvents = true;
             }
@@ -90,13 +91,13 @@ namespace ClawdShelf
             }));
         }
 
-        void OnRenamed(string oldPath, string newPath)
+        void OnRenamed(string oldPath, string newPath, bool mayBeNewShot)
         {
             ui.BeginInvoke(new Action(() =>
             {
                 pendingReads.Remove(oldPath);
                 var it = store.Items.FirstOrDefault(x => x.Path != null && string.Equals(x.Path, oldPath, StringComparison.OrdinalIgnoreCase));
-                if (it == null) { OnFile(newPath); return; }   // e.g. Snipping Tool writing a temp file, then renaming it
+                if (it == null) { if (mayBeNewShot) OnFile(newPath); return; }   // e.g. Snipping Tool writing a temp file, then renaming it
                 string ext = (Path.GetExtension(newPath) ?? "").ToLowerInvariant();
                 if (!Exts.Contains(ext)) { DropGone(new List<ShotItem> { it }); return; }
                 it.Path = newPath;
@@ -223,7 +224,12 @@ namespace ClawdShelf
 
             // give the Screenshots folder a moment to deliver the same shot before saving our own copy
             var t = new DispatcherTimer(DispatcherPriority.Normal, ui) { Interval = TimeSpan.FromMilliseconds(SaveDelayMs) };
-            t.Tick += delegate { t.Stop(); EnsureSaved(item); };
+            t.Tick += delegate
+            {
+                t.Stop();
+                // already eaten or pushed off the end: do not leave an orphan file behind, just drop the pixels
+                if (store.Items.Contains(item)) EnsureSaved(item); else item.PendingPng = null;
+            };
             t.Start();
         }
 
